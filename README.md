@@ -60,8 +60,7 @@ See `docs/guide/runtime-api-loop.md` for the loop's design notes and
 
 ## Requirements
 
-- [jolt](https://github.com/jolt-lang/jolt) on PATH (`brew install jolt-lang/jolt/jolt`). Every command below is `jolt <task>`: jolt's task runner reads this project's `bb.edn` directly.
-- [babashka](https://babashka.org) too. Several tasks (`test`, `deploy`, `invoke`, `teardown`, `bench`, the `site:*` tasks) shell out to a real `bb` binary internally for `clojure.test`/`cheshire`, neither of which jolt bundles, so you need it even though you'll mostly type `jolt`.
+- [jolt](https://github.com/jolt-lang/jolt) on PATH (`brew install jolt-lang/jolt/jolt`). Every command below is `jolt <task>`, and the tasks live in `deps.edn`. Babashka isn't needed.
 - Docker, AWS CLI v2.
 - An AWS account and credentials the `aws` CLI can already use:
   `AWS_PROFILE`/`AWS_REGION` env vars, or `aws configure`. **Nothing in this
@@ -72,6 +71,7 @@ See `docs/guide/runtime-api-loop.md` for the loop's design notes and
 
 ```sh
 jolt probe        # offline e2e: mock Runtime API + demo handler (no AWS, no Docker)
+jolt probe:web    # offline check of the plumeria web variant (no AWS, no Docker)
 jolt test         # run the unit tests (no AWS, no Docker)
 jolt demo         # image + deploy + invoke in one go, prerequisites checked first
 jolt image        # AL2023 Docker build -> dist/bootstrap + dist/lambda.zip (arm64 default)
@@ -82,14 +82,22 @@ jolt bench        # cold/warm boot-time comparison across memory tiers
 jolt teardown     # delete the function + role when you're done
 ```
 
+`LAMBDA_VARIANT=web jolt image` builds the other variant: the same handler
+served by plumeria behind AWS's Lambda Web Adapter, deployed as
+`lambda-mvp-jlt-web`. [docs/guide/web-adapter.md](docs/guide/web-adapter.md)
+covers it and how it benches against the default.
+
 `jolt image` builds for arm64 unless `LAMBDA_ARCH=x86_64` (or `amd64`) is set.
 Use that on an x86_64 Linux host without qemu, where an arm64 build fails with
 `exec format error`. `jolt deploy` picks up the architecture from the built
 binary. `jolt deploy`'s IAM role (`lambda-mvp-jlt-role`) and function
 (`lambda-mvp-jlt`) names are overridable via `LAMBDA_MVP_FUNCTION_NAME`.
-`jolt bench`'s memory tiers and warm-sample count are overridable via
-`BENCH_MEMORY_TIERS` (default `2048,3008`) and `BENCH_WARM_SAMPLES`
-(default `5`).
+`jolt bench`'s memory tiers, warm-sample count and number of runs are
+overridable via `BENCH_MEMORY_TIERS` (default `2048,3008`),
+`BENCH_WARM_SAMPLES` (default `5`) and `BENCH_RUNS` (default `3`).
+`jolt image` builds with `joltc build --closed-world --opt` unless
+`JOLT_BUILD_FLAGS` says otherwise (`JOLT_BUILD_FLAGS=""` gives the plain
+build).
 
 ## Running locally against LocalStack
 
@@ -144,7 +152,7 @@ unset for that one command:
 
 ```sh
 env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy \
-  bash install --dir /usr/local/bin --version 0.8.27   # run from a jolt checkout
+  bash install --dir /usr/local/bin --version 0.8.33   # run from a jolt checkout
 ```
 
 ## Extension points

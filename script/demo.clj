@@ -9,7 +9,7 @@
             [cheshire.core :as json]
             [clojure.string :as str]))
 
-;; bb script/x.clj does not put the project root on the classpath, so the
+;; `jolt script/x.clj` does not put the project root on the classpath, so the
 ;; helper ns is loaded via load-file and referenced fully qualified.
 (load-file "script/localstack.clj")
 
@@ -87,7 +87,7 @@
 
 (defn- step! [task]
   (println (str "\nlambda-mvp-jlt: == " task " =="))
-  (when-not (zero? (:exit (p/shell {:continue true} "bb" task)))
+  (when-not (zero? (:exit (p/shell {:continue true} "jolt" task)))
     (die! task "failed; stopping.")))
 
 (require-tools!)

@@ -23,23 +23,35 @@ is how a warm sample is told apart from a cold one.
 
 ## What `jolt bench` does
 
-For each memory tier in `BENCH_MEMORY_TIERS` (default `2048,3008`):
+It runs every memory tier in `BENCH_MEMORY_TIERS` (default `2048,3008`)
+`BENCH_RUNS` times (default 3), interleaved as 2048, 3008, 2048, 3008 and so
+on, so a slow stretch on AWS's side doesn't land on one tier only. Each run
+at each tier:
 
-1. `aws lambda update-function-configuration --memory-size <tier>`: any
-   configuration update invalidates the function's existing execution
-   environments, so the very next invoke runs in a fresh one. No separate
-   "force cold start" trick is needed.
+1. `aws lambda update-function-configuration` sets the tier's memory size and
+   a fresh `BENCH_NONCE` environment variable, keeping any other variables
+   the function has. A configuration update invalidates the function's
+   execution environments, and the new nonce makes sure there is an update
+   even when the memory size is already the tier's.
 2. Waits for the update to finish applying, then invokes once, the cold
    sample.
-3. Invokes `BENCH_WARM_SAMPLES` more times back-to-back (no further config
-   change), the warm samples, landing on the same execution environment.
-4. Prints a table: Cold Init Duration, Cold Duration, Warm Duration
-   (min/median/max), Max Memory Used, one column per tier.
+3. Invokes `BENCH_WARM_SAMPLES` more times back-to-back (default 5, no
+   further config change), the warm samples, landing on the same execution
+   environment.
+
+Then it prints the build it measured (read from `dist/build-info.edn`, which
+`jolt image` writes) and one table, a column per tier. With more than one run
+the table gives the median and range of Cold Init Duration across runs, the
+median Cold Duration, the warm min / median of medians / max, and the range
+of Max Memory Used. `BENCH_RUNS=1` prints the single-run table instead.
 
 The default tiers start at 2048 MB because jolt v0.8.5+ caps its heap at
-25% of the configured Lambda memory, and this runtime's baseline live
-heap (~250 MB, regardless of app size) needs at least that much
-headroom. Below it, every invocation fails at boot with
+25% of the configured Lambda memory, and when the tiers were picked this
+runtime's live heap (~250 MB under jolt v0.8.6) needed at least that much
+headroom. The current default build peaks at 95 MB, so lower tiers may well
+boot now, but none has been measured. Lambda also hands out CPU in
+proportion to memory, so a lower tier is cheaper per millisecond and slower
+to start. Below it, every invocation fails at boot with
 `JOLT_MAX_HEAP is smaller than the runtime's own live heap`, which
 `jolt bench` can't turn into a timing. If you lower `BENCH_MEMORY_TIERS`
 below ~2048 MB yourself, expect that error instead of a number.
@@ -83,9 +95,9 @@ anywhere from ~290 to ~400 ms) is the takeaway, not a precise number to
 target.
 
 That table records what v0.8.7 did, measured while it was this repo's
-default. The default is now v0.8.27 built on jolt's patched Chez, so for
-current-default numbers read
-[v0.8.9 vs v0.8.27](#v089-vs-v0827-and-the-patched-chez) below.
+default. The default is now v0.8.33 built `--closed-world --opt` on jolt's
+patched Chez, so for current-default numbers read
+[v0.8.27 vs v0.8.33 closed-world](#v0827-vs-v0833-built-closed-world) below.
 
 ### v0.8.6 vs v0.8.7, confirmed
 
@@ -211,6 +223,56 @@ stable within a few megabytes across two months. Cold Init for v0.8.9 held
 less well: today's medians were 319 and 426 ms against September's 362 and
 346 ms, one lower and one higher, so that number moves a lot from day to day.
 
+### v0.8.27 vs v0.8.33, built closed-world
+
+jolt v0.8.33 landed on 2026-12-04, six releases after v0.8.27. The build
+changed along with the version. `jolt image` now runs
+`joltc build --closed-world --opt` (`JOLT_BUILD_FLAGS`), where it used to run
+a plain `joltc build`. `--closed-world` drops every def `-main` can't reach,
+and the compiler with them, since nothing in this binary calls `eval`.
+`--opt` is jolt's release optimizer. Both changes went in together and
+the run below measures them together, so it doesn't say how much of the gain
+belongs to each.
+
+Same function, `ap-southeast-2`, arm64, patched Chez 10.4.1, 2026-12-06,
+three interleaved runs per tier with five warm samples each, from the new
+`jolt bench`. The v0.8.27 binary is the one this guide's previous section
+measured on 2026-11-14, byte for byte.
+
+| Metric | 0.8.27 plain, 2048 MB | 0.8.33 closed-world, 2048 MB | 0.8.27 plain, 3008 MB | 0.8.33 closed-world, 3008 MB |
+|---|---|---|---|---|
+| Cold Init Duration (median of 3) | 386.9 ms | 394.1 ms | 472.6 ms | 390.8 ms |
+| Cold Init Duration (range) | 368.1-475.1 ms | 305.9-398.1 ms | 470.2-475.4 ms | 276.4-390.9 ms |
+| Cold Duration (median) | 2.3 ms | 2.4 ms | 2.5 ms | 2.2 ms |
+| Warm Duration (min / median of medians / max) | 1.6 / 1.8 / 2.2 ms | 1.7 / 2.0 / 2.6 ms | 1.8 / 2.3 / 2.5 ms | 1.5 / 2.0 / 3.9 ms |
+| Max Memory Used | 128-129 MB | 95-96 MB | 129 MB | 95-96 MB |
+
+| Artifact | 0.8.27 plain | 0.8.33 closed-world |
+|---|---|---|
+| `dist/bootstrap` | 20,054,232 bytes | 13,632,400 bytes |
+| `dist/lambda.zip` | 15,250,138 bytes | 12,574,938 bytes |
+
+**Memory and size are the clear result.** Max Memory Used fell from 128 MB to
+95 MB, about 26% less, and every run of either build held within a megabyte.
+The binary is 32% smaller and the zip Lambda downloads 18% smaller.
+
+**Cold Init probably improved, but not by a margin three runs can pin down.**
+Every 0.8.33 sample came in under 400 ms, and the 0.8.27 build had four of
+its six above 470 ms. The medians still overlap at 2048 MB (387 against
+394 ms), so read it as "no slower, likely a bit faster". A second three-run
+bench of a 0.8.33 binary of the same size, about 25 minutes later, agreed:
+medians of 387.9 and 295.1 ms, every sample between 293.0 and 400.6 ms, and
+94-95 MB of memory. The [Web Adapter variant](web-adapter.md) page has that
+run's full table.
+
+**Handler time didn't move.** Cold and warm durations sit between 1.5 and
+3.9 ms for both builds, inside run-to-run noise.
+
+On macOS arm64, against the offline mock, the same two flags on the same
+source took the binary from 26.6 MB to 13.0 MB and peak resident memory from
+132 MB to 77 MB. Those local numbers came from jolt's main branch (v0.8.33
+plus 64 commits), not the release.
+
 ## What the source research project found
 
 Measured in the private project this repo was extracted from (`us-east-1`,
@@ -218,7 +280,7 @@ Measured in the private project this repo was extracted from (`us-east-1`,
 guarantee**; your numbers will differ by account, region, and the hardware
 AWS allocates you). They were measured against that project's then-current
 jolt v0.7.14 pin, before the v0.8.5 heap ceiling existed, so the 256 and
-512 MB tiers below can't be reproduced against this repo's jolt v0.8.27
+512 MB tiers below can't be reproduced against this repo's jolt v0.8.33
 default, for the reason the heap-ceiling note above describes:
 
 | Metric | 256 MB | 512 MB |
@@ -248,8 +310,9 @@ the number on faith:
 
 ```sh
 JOLT_VERSION=0.7.14 jolt image && jolt deploy && jolt bench   # note the table
-JOLT_VERSION=0.8.27 jolt image && jolt deploy && jolt bench   # compare
-CHEZ_PATCHES=0      jolt image && jolt deploy && jolt bench   # 0.8.27 on stock Chez
+JOLT_VERSION=0.8.33 jolt image && jolt deploy && jolt bench   # compare
+CHEZ_PATCHES=0      jolt image && jolt deploy && jolt bench   # 0.8.33 on stock Chez
+JOLT_BUILD_FLAGS="" jolt image && jolt deploy && jolt bench   # 0.8.33, plain build
 jolt teardown
 ```
 

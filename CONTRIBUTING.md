@@ -35,22 +35,20 @@ opening a PR.
 
 ## Traps
 
-**`jolt` runs `bb.edn` tasks directly, but it isn't a full babashka
-replacement.** Several tasks (`test`, `deploy`, `invoke`, `teardown`,
-`bench`, the `site:*` tasks) shell out to a real `bb` binary internally,
-because they need `clojure.test` or `cheshire`, neither of which jolt
-bundles. Running a `script/*.clj` file directly with `jolt run FILE`
-instead of `bb FILE` will fail on the first `:require` jolt doesn't
-recognize. Both binaries need to be installed.
+**Tasks live in `deps.edn`, and jolt runs all of them.** There's no
+`bb.edn` and babashka isn't needed. The scripts under `script/` and `test/`
+run with plain `jolt FILE`, since jolt ships `babashka.process`,
+`babashka.fs`, `cheshire.core` and `clojure.test`.
 
 **No hardcoded AWS profile, account, or region, anywhere.** Every
 AWS-touching command relies on the caller's own `aws` CLI configuration.
 Grep for `--profile` and a 12-digit account ID before committing anything
 that touches `script/aws_lifecycle.clj` or `script/bench_run.clj`.
 
-**`bb.edn` task bodies stay EDN-reader-safe.** No `#"regex"`, `@deref`, or
-`#(...)` anonymous-fn literals in a task's `:task` form. Real logic lives
-in `script/*.clj`, invoked as a subprocess from a thin `bb.edn` wrapper.
+**`deps.edn` task bodies stay EDN-reader-safe.** No `#"regex"`, `@deref`, or
+`#(...)` anonymous-fn literals in a task's `:task` form. jolt would accept
+them, but `joltc build` and other tools read `deps.edn` as plain EDN. Real
+logic lives in `script/*.clj`, run as a `jolt` subprocess from a thin task.
 
 **Every AWS-mutating call checks its own exit code.** A `sh` call that can
 fail (`create-function`, `delete-role`, `wait function-updated`) dies with

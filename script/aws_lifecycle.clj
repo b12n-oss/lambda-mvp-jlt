@@ -4,19 +4,23 @@
   whatever the caller's aws CLI already has configured (AWS_PROFILE/
   AWS_REGION env vars, or `aws configure`). Invoked via `jolt deploy`/
   `jolt invoke`/`jolt teardown`, or directly:
-  `bb script/aws_lifecycle.clj deploy|invoke|teardown` (jolt itself can't
-  run this file directly, only babashka: it needs cheshire.core, which
-  jolt doesn't bundle)."
+  `jolt script/aws_lifecycle.clj deploy|invoke|teardown`.
+  dist/build-info.edn decides the variant: a web build (LAMBDA_VARIANT=web)
+  deploys as lambda-mvp-jlt-web with the Lambda Web Adapter layer attached."
   (:require [babashka.process :as p]
             [cheshire.core :as json]
             [clojure.string :as str]))
 
-;; bb script/x.clj does not put the project root on the classpath, so the
+;; `jolt script/x.clj` does not put the project root on the classpath, so the
 ;; helper ns is loaded via load-file and referenced fully qualified (same
 ;; pattern as script/bench_run.clj loading script/bench.clj).
 (load-file "script/localstack.clj")
+(load-file "script/build_info.clj")
 
-(def function-name (or (System/getenv "LAMBDA_MVP_FUNCTION_NAME") "lambda-mvp-jlt"))
+(def build-info (script.build-info/read-info))
+
+(def function-name (or (System/getenv "LAMBDA_MVP_FUNCTION_NAME")
+                       (script.build-info/default-function-name build-info)))
 
 (def localstack-endpoint
   "Non-nil when LAMBDA_ENDPOINT_URL is set: every aws call below is redirected
@@ -55,6 +59,20 @@
       62 "x86_64"
       183 "arm64"
       (die! bootstrap-path "is not an x86_64 or arm64 ELF binary -- rerun `jolt image`."))))
+
+(defn- region []
+  (or (System/getenv "AWS_REGION")
+      (System/getenv "AWS_DEFAULT_REGION")
+      (let [r (str/trim (:out (sh "aws" "configure" "get" "region")))]
+        (when (seq r) r))
+      (die! "no AWS region: set AWS_REGION or run `aws configure`.")))
+
+(defn- layer-args
+  "--layers for the web variant, which needs the adapter's extension in
+  /opt/extensions; nothing for the runtime variant."
+  []
+  (when (script.build-info/web? build-info)
+    ["--layers" (script.build-info/adapter-layer-arn (region) (bootstrap-arch))]))
 
 (defn- require-aws-identity!
   "Fail fast with a clear message if the aws CLI has no usable
@@ -125,20 +143,22 @@
         (when-not (zero? exit) (die! "update-function-code failed:" err)))
       (let [{:keys [exit err]} (sh "aws" "lambda" "wait" "function-updated" "--function-name" function-name)]
         (when-not (zero? exit) (die! "function did not reach Active state:" err)))
-      (let [{:keys [exit err]} (sh "aws" "lambda" "update-function-configuration"
-                                   "--function-name" function-name
-                                   "--timeout" "15" "--memory-size" "2048")]
+      (let [{:keys [exit err]} (apply sh "aws" "lambda" "update-function-configuration"
+                                      "--function-name" function-name
+                                      "--timeout" "15" "--memory-size" "2048"
+                                      (layer-args))]
         (when-not (zero? exit) (die! "update-function-configuration failed:" err))))
     (do
       (println "lambda-mvp-jlt: creating function" function-name (str "(" (bootstrap-arch) ")"))
-      (let [{:keys [exit err]} (sh "aws" "lambda" "create-function"
-                                   "--function-name" function-name
-                                   "--runtime" "provided.al2023"
-                                   "--architectures" (bootstrap-arch)
-                                   "--handler" "bootstrap"
-                                   "--zip-file" (str "fileb://" zip-path)
-                                   "--role" (role-arn)
-                                   "--timeout" "15" "--memory-size" "2048")]
+      (let [{:keys [exit err]} (apply sh "aws" "lambda" "create-function"
+                                      "--function-name" function-name
+                                      "--runtime" "provided.al2023"
+                                      "--architectures" (bootstrap-arch)
+                                      "--handler" "bootstrap"
+                                      "--zip-file" (str "fileb://" zip-path)
+                                      "--role" (role-arn)
+                                      "--timeout" "15" "--memory-size" "2048"
+                                      (layer-args))]
         (when-not (zero? exit) (die! "create-function failed:" err)))))
   (let [{:keys [exit err]} (sh "aws" "lambda" "wait" "function-updated" "--function-name" function-name)]
     (when-not (zero? exit) (die! "function did not reach Active state:" err))))

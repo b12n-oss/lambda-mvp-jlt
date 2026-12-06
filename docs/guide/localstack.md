@@ -47,9 +47,9 @@ You can drive it by hand, without the wrapper tasks:
 export LAMBDA_ENDPOINT_URL=http://localhost:4566
 export AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_DEFAULT_REGION=us-east-1
 aws --endpoint-url $LAMBDA_ENDPOINT_URL lambda list-functions   # anything, really
-bb script/aws_lifecycle.clj deploy   # or jolt deploy -- same code path
-bb script/aws_lifecycle.clj invoke
-bb script/aws_lifecycle.clj teardown
+jolt script/aws_lifecycle.clj deploy   # or jolt deploy -- same code path
+jolt script/aws_lifecycle.clj invoke
+jolt script/aws_lifecycle.clj teardown
 ```
 
 (Or start your own LocalStack: `docker run -d -p 4566:4566

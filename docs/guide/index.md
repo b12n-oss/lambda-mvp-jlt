@@ -25,6 +25,7 @@ Every AWS-touching command in this repo relies on the caller's own `aws` CLI con
 | [The Runtime API loop](runtime-api-loop.md) | The Lambda custom-runtime contract and this project's implementation |
 | [Building on Amazon Linux 2023](al2023-build.md) | The glibc constraint, the from-source build recipe, arm64 |
 | [Cold vs. warm boot](cold-warm-boot.md) | What `jolt bench` measures and how to reproduce the comparison |
+| [The Web Adapter variant](web-adapter.md) | The same handler on plumeria behind AWS's Lambda Web Adapter, and how it compares |
 | [Running against LocalStack](localstack.md) | Deploy/invoke/teardown with no AWS account, via `LAMBDA_ENDPOINT_URL` |
 | [Contributing](contributing.md) | Build, test, and PR conventions |
 
@@ -35,6 +36,7 @@ Every AWS-touching command in this repo relies on the caller's own `aws` CLI con
 | "I want to try this out" | Getting started |
 | "I want to understand how it works" | Architecture, then The Runtime API loop and Building on Amazon Linux 2023 |
 | "I want to measure cold/warm boot time on my own account" | Getting started, then Cold vs. warm boot |
+| "I'd rather write a plain HTTP server than a runtime loop" | The Web Adapter variant |
 | "I want the full lifecycle without an AWS account" | Running against LocalStack |
 | "I want to contribute a change" | Contributing |
 

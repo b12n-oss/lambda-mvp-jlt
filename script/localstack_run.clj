@@ -11,7 +11,7 @@
 
 (load-file "script/localstack.clj")
 
-;; bb script/x.clj does not put the project root on the classpath, so the
+;; `jolt script/x.clj` does not put the project root on the classpath, so the
 ;; helper ns is loaded via load-file and referenced fully qualified (same
 ;; pattern as script/bench_run.clj).
 
@@ -108,7 +108,7 @@
 
 (defn- run-task! [task & args]
   (apply p/shell {:extra-env (script.localstack/demo-env) :continue true}
-         "bb" task (remove nil? args)))
+         "jolt" task (remove nil? args)))
 
 (defn demo! []
   (start!)

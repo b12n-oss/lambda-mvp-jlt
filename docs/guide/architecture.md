@@ -1,6 +1,6 @@
 # Architecture
 
-This page shows how the runtime loop, the Docker build, and the two babashka-driven tools (AWS lifecycle, bench) fit together. Each piece has its own page, linked below.
+This page shows how the runtime loop, the Docker build, and the two script-driven tools (AWS lifecycle, bench) fit together. Each piece has its own page, linked below.
 
 ## The whole flow
 
@@ -74,7 +74,7 @@ See [Cold vs. warm boot](cold-warm-boot.md) for what the resulting table means, 
 
 ## Why `load-file`, not `:require`, between the two bench files
 
-`script/bench_run.clj` loads `script/bench.clj` via `(load-file "script/bench.clj")` rather than a normal `:require`. A `script/`-relative namespace doesn't resolve reliably across every way this project's babashka tasks invoke a script (a `bb.edn` task's own classpath, and a direct `bb script/foo.clj` run), so `load-file` as its own top-level form, followed by fully-qualified calls, is the pattern verified to work in both. The same constraint is why `script/aws_lifecycle.clj` and `script/bench_run.clj` each carry their own small `sh`/`die!` helper rather than sharing one: a third shared-helper file would need the same `load-file` chain to reach either of them.
+`script/bench_run.clj` loads `script/bench.clj` via `(load-file "script/bench.clj")` rather than a normal `:require`. A `script/`-relative namespace doesn't resolve reliably across every way this project's tasks invoke a script (a `deps.edn` task's own classpath, and a direct `jolt script/foo.clj` run), so `load-file` as its own top-level form, followed by fully-qualified calls, is the pattern verified to work in both. The same constraint is why `script/aws_lifecycle.clj` and `script/bench_run.clj` each carry their own small `sh`/`die!` helper rather than sharing one: a third shared-helper file would need the same `load-file` chain to reach either of them.
 
 ## See also
 

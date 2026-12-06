@@ -15,7 +15,7 @@ Live-testing against a real AWS account (`jolt deploy`/`jolt invoke`/`jolt bench
 ## Conventions
 
 - **No hardcoded AWS profile, account, or region, anywhere.** Every AWS-touching command relies on the caller's own `aws` CLI configuration. Grep for `--profile` and a 12-digit account ID before committing anything that touches `script/aws_lifecycle.clj` or `script/bench_run.clj`.
-- **`bb.edn` task bodies stay EDN-reader-safe.** No `#"regex"`, `@deref`, or `#(...)` anonymous-fn literals in a task's `:task` form. Real logic lives in `script/*.clj`, invoked as a babashka subprocess from a thin `bb.edn` wrapper.
+- **`deps.edn` task bodies stay EDN-reader-safe.** No `#"regex"`, `@deref`, or `#(...)` anonymous-fn literals in a task's `:task` form. jolt would accept them, but `joltc build` and other tools read `deps.edn` as plain EDN. Real logic lives in `script/*.clj`, run as a `jolt` subprocess from a thin task.
 - **Every AWS-mutating call checks its own exit code.** A `sh` call that can fail (`create-function`, `delete-role`, `wait function-updated`) dies with the AWS CLI's own error text rather than silently continuing past a failure.
 - **Namespace root is `net.b12n.lambda-mvp`.** Directory `src/net/b12n/lambda_mvp/`.
 
