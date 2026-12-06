@@ -53,7 +53,7 @@ Design notes:
 ## Testing without AWS: the mock Runtime API
 
 `tools/mock_runtime_api.py` binds an OS-assigned ephemeral port (published to
-`.mock-runtime-api-port`, which `bb.edn`'s `probe` task reads back) and mimics
+`.mock-runtime-api-port`, which the `probe` task in `deps.edn` reads back) and mimics
 the contract:
 canned events on `/invocation/next` with the real header set, captured POSTs,
 then **410 Gone** so the loop exits, and asserts one well-formed response per

@@ -18,7 +18,7 @@ built by a **from-source jolt running on AL2023 itself**, so it links 2.34.
 
 Mirrors jolt's own CI (`.github/workflows/tests.yml`) transplanted to dnf:
 
-1. **Jolt from a fresh clone** (`JOLT_VERSION` build arg, default `0.8.27`,
+1. **Jolt from a fresh clone** (`JOLT_VERSION` build arg, default `0.8.33`,
    `--recurse-submodules`). Its bootstrap seed is checked in: clone and run,
    no build step. It's cloned before Chez because the Chez build applies the
    kernel patches this checkout carries.
@@ -34,8 +34,14 @@ Mirrors jolt's own CI (`.github/workflows/tests.yml`) transplanted to dnf:
    `CHEZ_PATCHES=0`, or an older `JOLT_VERSION`, builds stock Chez. A `chez`
    wrapper execing `/opt/chez/bin/scheme` goes next to `scheme` so jolt's
    build derives the kernel-file location from it.
-3. `joltc build -m net.b12n.lambda-mvp.main -o bootstrap`: fetches the
-   `deps.edn` git deps, compiles app + runtime + stdlib, links one executable.
+3. `joltc build --closed-world --opt -m net.b12n.lambda-mvp.main -o bootstrap`:
+   fetches the `deps.edn` git deps, compiles app + runtime + stdlib, links one
+   executable. `--closed-world` drops every def `-main` can't reach, and the
+   compiler with them, since nothing here calls `eval`. `--opt` is jolt's
+   release optimizer. The flags come from the `JOLT_BUILD_FLAGS` build arg,
+   and `JOLT_BUILD_FLAGS=""` builds the plain binary. The step also writes
+   `build-info.edn` (jolt and Chez versions, patches, flags, binary size),
+   which `jolt bench` prints above its table.
 4. **`ldd` audit → `lib/`**: every non-glibc `.so` the binary links is copied
    into `lib/`, plus the http-client's dlopened trio (`libz.so.1`,
    `libssl.so.3`, `libcrypto.so.3`) which `ldd` cannot see. Lambda's

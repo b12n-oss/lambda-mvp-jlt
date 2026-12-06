@@ -10,8 +10,7 @@
 
 | Tool | Why | Install |
 |---|---|---|
-| **[jolt](https://github.com/jolt-lang/jolt)** | `jolt probe` runs the interpreted runtime loop locally, and `jolt <task>` reads this project's `bb.edn` directly, so every example on this page uses it | `brew install jolt-lang/jolt/jolt` |
-| **[babashka](https://babashka.org)** | jolt's task runner reads `bb.edn`, but several tasks (`test`, `deploy`, `invoke`, `teardown`, `bench`, the `site:*` tasks) shell out to a real `bb` binary internally, since they need `clojure.test` or `cheshire`, neither of which jolt bundles. You need it installed even though you'll mostly type `jolt`, not `bb` | `brew install borkdude/brew/babashka` |
+| **[jolt](https://github.com/jolt-lang/jolt)** | `jolt probe` runs the interpreted runtime loop locally, and `jolt <task>` runs the tasks in this project's `deps.edn`, so every example on this page uses it | `brew install jolt-lang/jolt/jolt` |
 | **Docker** | Builds the deployable `bootstrap` binary on Amazon Linux 2023 (the glibc version has to match the real Lambda environment, see [Building on Amazon Linux 2023](al2023-build.md)) | [docker.com](https://www.docker.com) |
 | **AWS CLI v2** | Every AWS-touching task shells out to it | `brew install awscli` |
 | **An AWS account** | To deploy, invoke, and benchmark against | Credentials set up via `AWS_PROFILE`/`AWS_REGION` env vars or `aws configure`. Nothing in this repo hardcodes a profile, account, or region. |

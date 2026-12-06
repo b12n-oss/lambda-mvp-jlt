@@ -6,4 +6,232 @@
  ;; over HTTPS.
  :deps {jolt-lang/http-client
         {:git/url "https://github.com/jolt-lang/http-client"
-         :git/sha "35677c6eadefe93633da6ad8d9d7ca3c0f31b506"}}}
+         :git/sha "35677c6eadefe93633da6ad8d9d7ca3c0f31b506"}}
+
+ ;; plumeria loads TLS, ACME, websocket and privilege-drop code lazily with
+ ;; requiring-resolve, which stops --closed-world from pruning the web
+ ;; variant. Each runs only under an option that variant never sets (:tls,
+ ;; :acme, :run-as, a websocket upgrade response), so the shake may treat them
+ ;; as never running. jolt printed this list itself when it skipped the shake.
+ ;; It sits at the top level, not in :web, because jolt v0.8.33 ignores an
+ ;; alias's :jolt/tree-shake (fixed on jolt's main after that release). Names
+ ;; the runtime build never reaches change nothing there: measured, the
+ ;; runtime binary is the same size with or without this key.
+ :jolt/tree-shake
+ {:allow-dynamic [clojure.core/requiring-resolve
+                  plumeria.connection/upgrade!
+                  plumeria.server/tell-going-away!
+                  plumeria.server/bind-one!
+                  plumeria.server/drop-privileges!
+                  plumeria.server/prepare-acme!
+                  plumeria.server/serve-bound!
+                  plumeria.server/start-server!]}
+
+ ;; The web variant (LAMBDA_VARIANT=web): plumeria serves the handler behind
+ ;; the Lambda Web Adapter. An alias, not a top-level dep, because plumeria on
+ ;; the classpath alone grew the runtime binary by about 800 KB, though
+ ;; nothing there requires it. The Dockerfile builds it with `joltc -A:web`.
+ :aliases
+ {:web
+  {:extra-deps {io.github.jlt-commons/plumeria
+                {:git/url "https://github.com/jlt-commons/plumeria"
+                 :git/sha "94ce10709644efa89bff85019d66455d8e8abfd9"}}}}
+
+ ;; Tasks: `jolt <task>`, `jolt tasks` to list them, `jolt info` for the
+ ;; grouped cheat-sheet. jolt reads :tasks from deps.edn, so there is no
+ ;; bb.edn and babashka isn't needed. Task bodies stay plain EDN (no #"",
+ ;; @ or #(...)), since joltc build and other tools read this file too.
+ :tasks
+ {:requires ([babashka.fs :as fs]
+             [babashka.process :as p])
+
+  :init
+  (do
+    ;; --- documentation site -------------------------------------------------
+    ;; The generator lives in jlt-commons/docs-engine, not here. The site is
+    ;; built in CI (.github/workflows/site.yml, which pins an engine tag), so
+    ;; these tasks exist only for local preview and are the one place that
+    ;; needs a checkout of the engine on disk.
+    (def repo-root (str (fs/parent (fs/absolutize "deps.edn"))))
+
+    (def docs-engine-repo "https://github.com/jlt-commons/docs-engine")
+
+    (defn docs-engine-dir
+      "Where the engine is checked out: $DOCS_ENGINE, else a sibling
+       directory, else the usual spot. nil when none of them exist."
+      []
+      (let [home (System/getProperty "user.home")]
+        (->> [(System/getenv "DOCS_ENGINE")
+              "../docs-engine"
+              (str home "/dev/jlt-commons/docs-engine")]
+             (remove nil?)
+             (filter (fn [d] (fs/exists? (fs/file d "src" "site" "core.clj"))))
+             first)))
+
+    (defn site-task
+      "Runs one of the engine's tasks against this project."
+      [task & args]
+      (if-let [engine (docs-engine-dir)]
+        (let [argv (into ["jolt" "run" task repo-root] (remove nil? args))
+              res  (apply p/shell {:dir (str engine) :continue true} argv)]
+          (when-not (zero? (:exit res)) (System/exit (:exit res))))
+        (do
+          (println "The docs engine is not checked out anywhere I looked:")
+          (println "  $DOCS_ENGINE, ../docs-engine, ~/dev/jlt-commons/docs-engine")
+          (println)
+          (println "  git clone" docs-engine-repo "../docs-engine")
+          (println)
+          (println "CI does not need this. It checks the engine out itself.")
+          (System/exit 1)))))
+
+  info {:doc "task cheat-sheet"
+        :task (do (println "lambda-mvp-jlt -- a shareable AWS Lambda custom runtime in jolt")
+                  (println "")
+                  (println "  jolt probe       offline e2e: mock Runtime API + jolt loop (no AWS, no Docker)")
+                  (println "  jolt probe:web   offline check of the plumeria web variant (no AWS, no Docker)")
+                  (println "  jolt demo        image + deploy + invoke in one go, prerequisites checked first")
+                  (println "  jolt image       AL2023 Docker build -> dist/bootstrap + dist/lambda.zip")
+                  (println "  jolt deploy      idempotent: create/update the IAM role + Lambda function")
+                  (println "  jolt invoke      single ad-hoc invoke, prints response + REPORT line")
+                  (println "  jolt bench       cold/warm boot-time comparison across memory tiers")
+                  (println "  jolt localstack:demo  LocalStack variant: start it, deploy, invoke -- no AWS account")
+                  (println "  jolt test        run the unit tests (bench + localstack helpers)")
+                  (println "  jolt teardown    delete the function + role")
+                  (println "  jolt clean       remove build artifacts")
+                  (println "  jolt site:build  build the docs site into _site/ (needs a docs-engine checkout)")
+                  (println "  jolt site:serve  build the docs site and serve it locally")
+                  (println "  jolt site:clean  delete the _site/ build output")
+                  (println "")
+                  (println "No task hardcodes an AWS profile, account, or region -- see README.md"))}
+
+  probe {:doc "offline e2e: mock Runtime API on an OS-assigned port + the demo handler"
+         :task (do (when-not (fs/which "joltc")
+                     (println "probe: joltc is not on PATH -- install jolt with the compiler")
+                     (println "        (brew install jolt-lang/jolt/jolt) and retry.")
+                     (System/exit 1))
+                   (let [port-file ".mock-runtime-api-port"]
+                     (when (.exists (java.io.File. port-file)) (.delete (java.io.File. port-file)))
+                     (let [srv (p/process ["python3" "tools/mock_runtime_api.py"]
+                                          {:inherit true})]
+                       (loop [n 0]
+                         (when (and (not (.exists (java.io.File. port-file))) (< n 50))
+                           (Thread/sleep 100)
+                           (recur (inc n))))
+                       (if-not (.exists (java.io.File. port-file))
+                         (do (println "probe: mock server did not publish its port -- aborting")
+                             (System/exit 1))
+                         (let [port (.trim (slurp port-file))]
+                           (p/shell {:extra-env {"AWS_LAMBDA_RUNTIME_API" (str "127.0.0.1:" port)}}
+                                    "joltc run -m net.b12n.lambda-mvp.main")
+                           (System/exit (:exit (deref srv))))))))}
+
+  probe:web {:doc "offline check of the web variant: plumeria on a free port, readiness GET + two /events POSTs"
+             :task (let [port (with-open [s (java.net.ServerSocket. 0)] (.getLocalPort s))
+                         base (str "http://127.0.0.1:" port)
+                         srv (p/process ["joltc" "-A:web" "run" "-m" "net.b12n.lambda-mvp.web"]
+                                        {:extra-env {"PORT" (str port)} :inherit true})
+                         curl (fn [& args]
+                                (apply p/shell {:out :string :err :string :continue true}
+                                       "curl" "-s" "-m" "5" args))]
+                     (try
+                       (loop [n 0]
+                         (when (and (not (zero? (:exit (curl "-o" "/dev/null" (str base "/")))))
+                                    (< n 100))
+                           (Thread/sleep 200)
+                           (recur (inc n))))
+                       (let [ready (:out (curl (str base "/")))
+                             post (fn [n]
+                                    (:out (curl "-X" "POST"
+                                                "-H" (str "x-amzn-lambda-context: {\"request_id\":\"req-" n "\"}")
+                                                "-d" (str "{\"n\":" n "}")
+                                                (str base "/events"))))
+                             r1 (post 1)
+                             r2 (post 2)
+                             ok? (and (= "ok" ready)
+                                      (clojure.string/includes? r1 "\"request_id\":\"req-1\"")
+                                      (clojure.string/includes? r1 "\"warm_invocation\":1")
+                                      (clojure.string/includes? r1 "\"event\":{\"n\":1}")
+                                      (clojure.string/includes? r2 "\"warm_invocation\":2"))]
+                         (println "probe:web: readiness:" ready)
+                         (println "probe:web: event 1:" r1)
+                         (println "probe:web: event 2:" r2)
+                         (println (if ok? "probe:web: PASS" "probe:web: FAIL"))
+                         (when-not ok? (System/exit 1)))
+                       (finally
+                         (p/destroy-tree srv))))}
+
+  image {:doc "build bootstrap + lambda.zip in an amazonlinux:2023 container (LAMBDA_ARCH, default arm64; LAMBDA_VARIANT=web for plumeria)"
+         :task (let [jolt-version (System/getenv "JOLT_VERSION")
+                     chez-version (System/getenv "CHEZ_VERSION")
+                     chez-patches (System/getenv "CHEZ_PATCHES")
+                     base (System/getenv "BASE_IMAGE")
+                     ;; nil means the Dockerfile's default; "" is a real value
+                     ;; (the plain, non-closed-world build), so test nil only.
+                     build-flags (System/getenv "JOLT_BUILD_FLAGS")
+                     variant (or (System/getenv "LAMBDA_VARIANT") "runtime")
+                     _ (when-not (contains? #{"runtime" "web"} variant)
+                         (println "image: LAMBDA_VARIANT must be runtime or web, got" variant)
+                         (System/exit 1))
+                     ;; Lambda spells it x86_64, Docker amd64 -- accept both.
+                     arch (or (System/getenv "LAMBDA_ARCH") "arm64")
+                     platform (case arch
+                                "arm64" "linux/arm64"
+                                ("x86_64" "amd64") "linux/amd64"
+                                (do (println "image: LAMBDA_ARCH must be arm64 or x86_64, got" arch)
+                                    (System/exit 1)))]
+                 ;; An argv vector, not one string: JOLT_BUILD_FLAGS holds
+                 ;; spaces and must reach docker as a single --build-arg.
+                 (apply p/shell
+                        (concat ["docker" "build" "--target" "export" "--output" "dist"
+                                 "--platform" platform]
+                                (when jolt-version ["--build-arg" (str "JOLT_VERSION=" jolt-version)])
+                                (when chez-version ["--build-arg" (str "CHEZ_VERSION=" chez-version)])
+                                (when chez-patches ["--build-arg" (str "CHEZ_PATCHES=" chez-patches)])
+                                (when build-flags ["--build-arg" (str "JOLT_BUILD_FLAGS=" build-flags)])
+                                ["--build-arg" (str "LAMBDA_VARIANT=" variant)]
+                                (when base ["--build-arg" (str "BASE_IMAGE=" base)])
+                                ["."])))}
+
+  demo {:doc "image + deploy + invoke in one go, checking every prerequisite before starting"
+        :task (p/shell "jolt" "script/demo.clj")}
+
+  clean {:doc "remove build artifacts"
+         :task (p/shell "rm -rf dist bootstrap bootstrap.build")}
+
+  deploy {:doc "idempotent: create/update the IAM role + Lambda function from your aws CLI config"
+          :task (p/shell "jolt" "script/aws_lifecycle.clj" "deploy")}
+
+  invoke {:doc "single ad-hoc invoke, prints response + REPORT line"
+          :task (p/shell "jolt" "script/aws_lifecycle.clj" "invoke")}
+
+  teardown {:doc "delete the function + role"
+            :task (p/shell "jolt" "script/aws_lifecycle.clj" "teardown")}
+
+  bench {:doc "cold/warm boot-time comparison across memory tiers"
+         :task (p/shell "jolt" "script/bench_run.clj")}
+
+  localstack:start {:doc "start a LocalStack container (edge on localhost:4566) for local, no-AWS deploys"
+                    :task (p/shell "jolt" "script/localstack_run.clj" "start")}
+
+  localstack:demo {:doc "start LocalStack (if needed), deploy the built zip to it, invoke -- no AWS account touched"
+                   :task (p/shell "jolt" "script/localstack_run.clj" "demo")}
+
+  localstack:stop {:doc "stop + remove the LocalStack container"
+                   :task (p/shell "jolt" "script/localstack_run.clj" "stop")}
+
+  localstack:status {:doc "is the LocalStack container up, and is its edge answering?"
+                     :task (p/shell "jolt" "script/localstack_run.clj" "status")}
+
+  test {:doc "run the unit tests (bench, build-info and localstack helpers)"
+        :task (do (p/shell "jolt" "test/localstack_test.clj")
+                  (p/shell "jolt" "test/bench_test.clj")
+                  (p/shell "jolt" "test/build_info_test.clj"))}
+
+  site:build {:doc "build the docs site into _site/ (needs a docs-engine checkout)"
+              :task (site-task "build")}
+
+  site:serve {:doc "build the docs site and serve it locally (jolt site:serve [port], default 3000)"
+              :task (site-task "serve" (first *command-line-args*))}
+
+  site:clean {:doc "delete the _site/ build output"
+              :task (site-task "clean")}}}

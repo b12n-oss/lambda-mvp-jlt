@@ -18,9 +18,9 @@ FROM ${BASE_IMAGE} AS build
 
 # Overridable so a collaborator can reproduce a jolt-version cold/warm
 # boot-time comparison -- see docs/guide/cold-warm-boot.md:
-#   JOLT_VERSION=0.8.9  jolt image && jolt deploy && jolt bench
 #   JOLT_VERSION=0.8.27 jolt image && jolt deploy && jolt bench
-ARG JOLT_VERSION=0.8.27
+#   JOLT_VERSION=0.8.33 jolt image && jolt deploy && jolt bench
+ARG JOLT_VERSION=0.8.33
 ARG CHEZ_VERSION=10.4.1
 # 1 applies jolt's own Chez kernel patches (jolt's ci/apply-chez-patches.sh,
 # present from v0.8.10 on), the Chez its CI and release binaries are built
@@ -33,7 +33,7 @@ RUN dnf install -y gcc gcc-c++ make git zip tar gzip findutils patch diffutils \
     && dnf clean all
 
 # Jolt from source (bootstrap seed is checked in -- no build step, clone and
-# run). PINNED to a tag, not a floating clone of main, so `bb image` is
+# run). PINNED to a tag, not a floating clone of main, so `jolt image` is
 # reproducible. Cloned before Chez, because the Chez build below applies the
 # kernel patches this checkout carries.
 RUN git clone --recurse-submodules --depth 1 --branch v${JOLT_VERSION} https://github.com/jolt-lang/jolt.git /opt/jolt
@@ -53,6 +53,10 @@ RUN git clone --depth 1 --branch v${CHEZ_VERSION} https://github.com/cisco/ChezS
     && chmod +x /opt/chez/bin/chez \
     && rm -rf /tmp/chez-src
 ENV PATH=/opt/chez/bin:$PATH
+# From v0.8.33 on, jolt never takes a Chez from PATH ("No Chez Scheme for
+# jolt: run `make deps` ... or set JOLT_CHEZ"); it wants this one named.
+# Older versions ignore the variable.
+ENV JOLT_CHEZ=/opt/chez/bin/scheme
 
 # joltc's build tooling shells out to `which` (locate chez) and `xxd` (embed
 # the boot image; ships in vim-common) -- neither is in AL2023 by default.
@@ -65,8 +69,31 @@ WORKDIR /var/task
 COPY deps.edn ./
 COPY src ./src
 
+# Flags for `joltc build`. --closed-world prunes every def -main can't reach
+# and drops the compiler, --opt is jolt's release optimizer. Measured on this
+# handler (jolt v0.8.33, macOS arm64) they take the binary from 26.6 MB to
+# 13.0 MB and peak RSS from 132 MB to 77 MB. JOLT_BUILD_FLAGS="" builds the
+# plain binary every release before this default produced.
+# Declared here, not at the top: an ARG above a RUN is part of that RUN's
+# cache key, so switching flags or variant would rebuild Chez.
+ARG JOLT_BUILD_FLAGS="--closed-world --opt"
+# runtime: the Runtime API loop on jolt-lang/http-client (net.b12n.lambda-mvp.main).
+# web: the same handler served by plumeria behind the Lambda Web Adapter layer
+# (net.b12n.lambda-mvp.web). See docs/guide/web-adapter.md.
+ARG LAMBDA_VARIANT=runtime
+
 # The Lambda entry point: a self-contained native executable named bootstrap.
-RUN joltc build -m net.b12n.lambda-mvp.main -o bootstrap
+RUN case "${LAMBDA_VARIANT}" in \
+      runtime) main=net.b12n.lambda-mvp.main; alias="" ;; \
+      web)     main=net.b12n.lambda-mvp.web; alias="-A:web" ;; \
+      *) echo "LAMBDA_VARIANT must be runtime or web, got ${LAMBDA_VARIANT}" >&2; exit 1 ;; \
+    esac \
+    && joltc $alias build ${JOLT_BUILD_FLAGS} -m "$main" -o bootstrap
+
+# What this build was made from, so `jolt bench` can print it above its table.
+RUN printf '{:variant "%s" :jolt-version "%s" :chez-version "%s" :chez-patches "%s" :build-flags "%s" :bootstrap-bytes %s}\n' \
+      "${LAMBDA_VARIANT}" "${JOLT_VERSION}" "${CHEZ_VERSION}" "${CHEZ_PATCHES}" "${JOLT_BUILD_FLAGS}" "$(stat -c %s bootstrap)" \
+      > build-info.edn && cat build-info.edn
 
 # Bundle every non-glibc shared library the binary links (ldd) or dlopens at
 # startup (the http-client's :jolt/native list: libz, libssl, libcrypto) into
@@ -85,3 +112,4 @@ RUN mkdir -p lib \
 FROM scratch AS export
 COPY --from=build /var/task/bootstrap /bootstrap
 COPY --from=build /var/task/lambda.zip /lambda.zip
+COPY --from=build /var/task/build-info.edn /build-info.edn
